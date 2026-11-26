@@ -9,12 +9,14 @@ from sqlalchemy.orm import Session
 from core.database import get_db
 from core.security import decode_session_token
 from models.user import User
+from models.revoked_session import RevokedSession
 
 logger = logging.getLogger(__name__)
 
 
 async def get_current_user_id(
     authorization: str | None = Header(default=None),
+    db: Session = Depends(get_db),
 ) -> int:
     """
     Authorization: Bearer <JWT_TOKEN>
@@ -56,6 +58,26 @@ async def get_current_user_id(
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Token yaroqsiz yoki muddati o'tgan",
+        )
+
+    jti = payload.get("jti")
+    if not isinstance(jti, str) or not jti.strip():
+        logger.warning("JWT token ichida 'jti' mavjud emas")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Token noto'g'ri",
+        )
+
+    revoked = (
+        db.query(RevokedSession)
+        .filter(RevokedSession.jti == jti)
+        .first()
+    )
+    if revoked is not None:
+        logger.info("Bekor qilingan JWT token rad etildi")
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sessiya bekor qilingan",
         )
 
     sub = payload.get("sub")

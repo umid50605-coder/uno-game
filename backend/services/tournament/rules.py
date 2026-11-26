@@ -7,10 +7,15 @@ logger = logging.getLogger(__name__)
 
 
 def _group_players(player_ids: List[int]) -> List[List[int]]:
-    """n >= 2 bo'lganda taxminiy guruhlash."""
+    """Split 2-40 players into 2-4 player rooms with no singleton room."""
     from services.tournament.lifecycle import IDEAL_MATCH_SIZE
 
     n = len(player_ids)
+    if n < 2:
+        raise ValueError("Match uchun kamida 2 ishtirokchi kerak")
+    if n > 40:
+        raise ValueError("Turnir roundi 40 ishtirokichdan oshmasligi kerak")
+
     k = (n + IDEAL_MATCH_SIZE - 1) // IDEAL_MATCH_SIZE
     base = n // k
     rem = n % k

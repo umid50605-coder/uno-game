@@ -1,7 +1,9 @@
 """
 backend/models/schemas.py
 """
-from pydantic import BaseModel
+import re
+
+from pydantic import BaseModel, field_validator, model_validator
 from typing import Optional
 
 class TelegramUser(BaseModel):
@@ -81,9 +83,31 @@ class CreateRoomRequest(BaseModel):
     is_public: bool = True
     join_code: str | None = None
 
+    @model_validator(mode="after")
+    def validate_private_join_code(self):
+        if self.is_public:
+            return self
+        value = self.join_code
+        if value is None:
+            raise ValueError("Security xona uchun kod kerak")
+        if len(value) < 6:
+            raise ValueError("Join kodi kamida 6 belgidan iborat bo'lishi kerak")
+        if len(value) > 16:
+            raise ValueError("Join kodi 16 belgidan uzun bo'lishi mumkin emas")
+        if not re.fullmatch(r"[A-Za-z0-9_-]+", value):
+            raise ValueError("Join kodi faqat lotin harflari, raqamlar, '_' va '-' belgisidan iborat bo'lishi kerak")
+        return self
+
 
 class JoinRoomRequest(BaseModel):
     join_code: str | None = None
+
+    @model_validator(mode="after")
+    def validate_join_code(self):
+        if self.join_code is not None:
+            if len(self.join_code) > 16:
+                raise ValueError("Join kodi 16 belgidan uzun bo'lishi mumkin emas")
+        return self
 
 class ReadyRequest(BaseModel):
     ready: bool = True

@@ -1,7 +1,10 @@
 """
 backend/services/room_service.py
 """
+import hashlib
+import hmac
 import logging
+import re
 from datetime import datetime, timezone, timedelta
 
 from fastapi import HTTPException, status
@@ -11,15 +14,66 @@ from models.room import Room, RoomPlayer, RoomStatus, RoomType, generate_room_co
 from models.schemas import LeaveRoomResponse, RoomOut, RoomPlayerOut
 from models.user import User
 from services import abuse_service
+from core.config import get_settings
 
 logger = logging.getLogger(__name__)
 
 MIN_PLAYERS_TO_START = 2
 WAIT_EXTEND_SECONDS = 60
 
+PRIVATE_JOIN_CODE_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 
-def _to_room_out(room: Room, host_telegram_id: int | None = None) -> RoomOut:
-    """RoomOut yasash. host_telegram_id berilsa, join_code ko'rinadi, aks holda yashiriladi."""
+
+def _validate_join_code(join_code: str | None, *, for_creation: bool) -> str:
+    if join_code is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Security xona uchun kod kerak")
+    normalized = join_code
+    if normalized is not None and normalized == "":
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Join kodi bo'sh bo'lishi mumkin emas")
+    if len(normalized) > 16:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Join kodi 16 belgidan uzun bo'lishi mumkin emas")
+    if for_creation:
+        if len(normalized) < 6:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Join kodi kamida 6 belgidan iborat bo'lishi kerak")
+        if PRIVATE_JOIN_CODE_PATTERN.fullmatch(normalized) is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Join kodi noto'g'ri formatda")
+    return normalized
+
+
+def _join_code_hash(join_code: str) -> str:
+    secret = getattr(get_settings(), "JOIN_CODE_SECRET", None)
+    if not isinstance(secret, str) or len(secret) < 32:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Private room code secret sozlanmagan",
+        )
+    secret_bytes = secret.encode("utf-8")
+    return hmac.new(secret_bytes, join_code.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def _join_code_matches(room: Room, submitted: str) -> bool:
+    if room.join_code_hash:
+        return hmac.compare_digest(
+            _join_code_hash(submitted),
+            room.join_code_hash,
+        )
+
+    # Backward compatibility: existing rooms may still contain plaintext.
+    # A successful legacy check is lazily upgraded to an HMAC hash.
+    if room.join_code is None:
+        return False
+    return hmac.compare_digest(
+        submitted.encode("utf-8"),
+        room.join_code.encode("utf-8"),
+    )
+
+
+def _to_room_out(
+    room: Room,
+    host_telegram_id: int | None = None,
+    plaintext_join_code: str | None = None,
+) -> RoomOut:
+    """RoomOut yasash. Plaintext kod faqat yangi yaratilgan private room javobida qaytadi."""
     players_out = [
         RoomPlayerOut(
             user_id=p.user_id,
@@ -30,7 +84,13 @@ def _to_room_out(room: Room, host_telegram_id: int | None = None) -> RoomOut:
         for p in room.players
     ]
     show_code = None
-    if host_telegram_id is not None and room.host.telegram_id == host_telegram_id:
+    if (
+        plaintext_join_code is not None
+        and host_telegram_id is not None
+        and room.host.telegram_id == host_telegram_id
+    ):
+        show_code = plaintext_join_code
+    elif host_telegram_id is not None and room.host.telegram_id == host_telegram_id:
         show_code = room.join_code
 
     return RoomOut(
@@ -125,8 +185,8 @@ def create_room(db: Session, host_telegram_id: int, is_public: bool = True, join
     # bo'lgan) chaqiruvidan KEYIN edi, ya'ni xato holatda ham foydalanuvchi
     # eski xonasidan chiqarib yuborilgan bo'lardi (session rollback'ga
     # tayanmasdan, aniqrog'i shu yerda tekshirish to'g'riroq).
-    if not is_public and not join_code:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Security xona uchun kod kerak")
+    if not is_public:
+        join_code = _validate_join_code(join_code, for_creation=True)
 
     lock = abuse_service.check_lock(db, host_telegram_id)
     if lock["locked"]:
@@ -144,7 +204,8 @@ def create_room(db: Session, host_telegram_id: int, is_public: bool = True, join
         code=code,
         host_id=host.id,
         is_public=is_public,
-        join_code=join_code if not is_public and join_code else None,
+        join_code=None,
+        join_code_hash=_join_code_hash(join_code) if not is_public and join_code else None,
         room_type=RoomType.NORMAL,
     )
     db.add(room)
@@ -156,7 +217,11 @@ def create_room(db: Session, host_telegram_id: int, is_public: bool = True, join
     room = _get_room_or_404(db, room.id)
 
     logger.info("Yangi xona yaratildi: %s (host: %s, public=%s)", room.code, host_telegram_id, is_public)
-    return _to_room_out(room, host_telegram_id=host_telegram_id)
+    return _to_room_out(
+        room,
+        host_telegram_id=host_telegram_id,
+        plaintext_join_code=join_code if not is_public else None,
+    )
 
 
 def get_room(db: Session, room_id: int, telegram_id: int | None = None) -> RoomOut:
@@ -245,11 +310,15 @@ def join_room(db: Session, room_id: int, telegram_id: int, join_code: str | None
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Xona endi qo'shilish uchun ochiq emas")
 
     if not room.is_public:
-        if not join_code or join_code != room.join_code:
+        if join_code is not None and len(join_code) > 16:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Join kodi 16 belgidan uzun bo'lishi mumkin emas")
+        if not join_code or not _join_code_matches(room, join_code):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Noto'g'ri kod",
             )
+        if room.join_code_hash is None:
+            room.join_code_hash = _join_code_hash(join_code)
 
     user = _get_user_or_404(db, telegram_id)
     _leave_current_waiting_room(db, user)
@@ -260,7 +329,8 @@ def join_room(db: Session, room_id: int, telegram_id: int, join_code: str | None
         if len(room.players) >= room.max_players:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Xona to'lgan")
         db.add(RoomPlayer(room_id=room.id, user_id=user.id, is_ready=False))
-        db.commit()
+
+    db.commit()
 
     room = _get_room_or_404(db, room_id)
     return _to_room_out(room, host_telegram_id=telegram_id)

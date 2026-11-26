@@ -4,6 +4,7 @@ backend/core/security.py
 import hashlib
 import hmac
 import logging
+import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl
 
@@ -25,7 +26,7 @@ MAX_INIT_DATA_AGE_SECONDS = 24 * 60 * 60  # 24 soat
 
 # TUZATILDI (MEDIUM — uzoq muddatli JWT WS URL'da oshkor bo'lishi): WS
 # ulanish uchun ishlatiladigan ticket'ning amal qilish muddati. Asosiy
-# session JWT (JWT_EXPIRE_MINUTES, odatda 1440 daqiqa = 24 soat) endi
+# session JWT (JWT_EXPIRE_MINUTES, odatda 30 daqiqa) endi
 # WS URL'ga umuman qo'yilmaydi — faqat shu qisqa muddatli ticket qo'yiladi.
 WS_TICKET_EXPIRE_SECONDS = 30
 
@@ -135,6 +136,7 @@ def create_session_token(telegram_id: int) -> str:
         "iat": timestamp,
         "nbf": timestamp,
         "exp": expire_at,
+        "jti": secrets.token_urlsafe(32),
         "iss": settings.JWT_ISSUER,
         "aud": settings.JWT_AUDIENCE,
         "type": "access",
@@ -176,6 +178,7 @@ def decode_session_token(token: str) -> dict | None:
                     "aud",
                     "sub",
                     "type",
+                    "jti",
                 ]
             },
         )
@@ -232,9 +235,10 @@ def create_ws_ticket(telegram_id: int) -> str:
 
     TUZATILDI (MEDIUM — uzoq muddatli JWT WS URL'da oshkor bo'lishi):
     Avval /ws/rooms/{id}?token=... va /ws/tournament/{id}?token=...
-    to'g'ridan-to'g'ri asosiy session JWT'ni (24 soat amal qiladi) URL
+    to'g'ridan-to'g'ri asosiy session JWT'ni (JWT_EXPIRE_MINUTES bo'yicha
+    amal qiladi) URL
     query-string'ga qo'yardi. Reverse-proxy/CDN loglari odatda to'liq
-    URL'ni (query-string bilan birga) yozib boradi — bu 24 soatlik
+    URL'ni (query-string bilan birga) yozib boradi — bu uzoq muddatli
     amal qiluvchi credential'ni log fayllarida qoldirib ketardi.
 
     Bu funksiya orqali WS ulanish OLDIDAN, alohida REST so'rov bilan

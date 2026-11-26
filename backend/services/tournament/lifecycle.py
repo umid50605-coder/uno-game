@@ -32,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 REGISTRATION_SECONDS = 60
 MIN_TOURNAMENT_PLAYERS = 5
+MAX_TOURNAMENT_PLAYERS = 40
 IDEAL_MATCH_SIZE = 4
 REWARD_PER_PARTICIPANT = 5
 
@@ -87,8 +88,14 @@ def create_tournament(db: Session, creator_telegram_id: int) -> dict:
 
 def join_tournament(db: Session, tournament_id: int, telegram_id: int, invite_token: str) -> dict:
     with _get_tournament_lock(tournament_id):
-        tournament = _get_tournament_or_404(db, tournament_id)
+        tournament = _get_tournament_for_update(db, tournament_id)
         _get_user_or_404(db, telegram_id)
+
+        if len(tournament.players) >= MAX_TOURNAMENT_PLAYERS:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Turnirda maksimal {MAX_TOURNAMENT_PLAYERS} ishtirokchi bo'lishi mumkin",
+            )
 
         lock = abuse_service.check_lock(db, telegram_id)
         if lock["locked"]:
@@ -139,7 +146,8 @@ def join_tournament(db: Session, tournament_id: int, telegram_id: int, invite_to
             joined_at=_utc_now(),
         )
         db.add(player)
-        tournament.participant_count += 1
+        tournament.players.append(player)
+        tournament.participant_count = len(tournament.players)
         db.commit()
 
         tournament = _get_tournament_or_404(db, tournament.id)
@@ -234,6 +242,9 @@ def _cancel_active_matches_for_tournament(db: Session, tournament_id: int) -> No
             if match.status != RoomStatus.FINISHED:
                 match.status = RoomStatus.FINISHED
                 match.finished_at = now
+            room = db.query(Room).filter(Room.id == match.room_id).first()
+            if room is not None and room.status != RoomStatus.FINISHED:
+                room.status = RoomStatus.FINISHED
         round_obj.status = TournamentRoundStatus.FINISHED
         round_obj.finished_at = now
     db.flush()
@@ -437,7 +448,7 @@ def _finish_tournament_in_tx(db: Session, tournament: Tournament, winner_telegra
     if winner_player is None:
         raise HTTPException(status_code=400, detail="G'olib shu turnir ishtirokchisi emas")
 
-    reward_points = tournament.participant_count * (REWARD_PER_PARTICIPANT - 1)  # g'olib o'zini hisobga olmaymiz
+    reward_points = tournament.participant_count * REWARD_PER_PARTICIPANT
 
     tournament.status = TournamentStatus.FINISHED
     tournament.finished_at = _utc_now()

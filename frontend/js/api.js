@@ -52,6 +52,7 @@ export const api = {
   extendWait: (roomId) => request(`/rooms/${roomId}/wait`, { method: "POST" }),
   searchRooms: (code) => request(`/rooms/search?code=${encodeURIComponent(code)}`),
   randomRoom: () => request("/rooms/random"),
+  logout: () => request("/auth/logout", { method: "POST" }),
 
   // YANGI: WebSocket ulanishi uchun qisqa muddatli ticket (30s amal qiladi).
   // Asosiy session token endi WS URL'ga to'g'ridan-to'g'ri qo'yilmaydi —

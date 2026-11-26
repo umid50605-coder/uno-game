@@ -7,6 +7,7 @@ responsibility-oriented modules under `services/tournament/`.
 from services.tournament.lifecycle import (
     IDEAL_MATCH_SIZE,
     MIN_TOURNAMENT_PLAYERS,
+    MAX_TOURNAMENT_PLAYERS,
     REWARD_PER_PARTICIPANT,
     REGISTRATION_SECONDS,
     _cancel_active_matches_for_tournament,
@@ -40,6 +41,7 @@ from services.tournament.utils import (
 __all__ = [
     "REGISTRATION_SECONDS",
     "MIN_TOURNAMENT_PLAYERS",
+    "MAX_TOURNAMENT_PLAYERS",
     "IDEAL_MATCH_SIZE",
     "REWARD_PER_PARTICIPANT",
     "create_tournament",

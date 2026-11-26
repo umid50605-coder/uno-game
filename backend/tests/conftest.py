@@ -27,6 +27,7 @@ os.environ.setdefault("BOT_TOKEN", "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
 os.environ.setdefault("BOT_USERNAME", "test_bot")
 os.environ.setdefault("WEBAPP_URL", "http://localhost:9")
 os.environ.setdefault("JWT_SECRET", "j" * 48)
+os.environ.setdefault("JOIN_CODE_SECRET", "r" * 48)
 os.environ.setdefault("WEBHOOK_SECRET", "w" * 48)
 
 from fastapi import WebSocketDisconnect  # noqa: E402
@@ -36,6 +37,7 @@ from models import disconnect_log as _m1  # noqa: E402,F401
 from models import room as _m2  # noqa: E402,F401
 from models import tournament as _m3  # noqa: E402,F401
 from models import user as _m4  # noqa: E402,F401
+from models import revoked_session as _m5  # noqa: E402,F401
 from models.room import Room, RoomPlayer, RoomStatus, RoomType, generate_room_code  # noqa: E402
 from models.user import User  # noqa: E402
 

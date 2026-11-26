@@ -1,12 +1,43 @@
 """WebSocket testlari: reconnect, stale socket, parallel actions, DB session (audit F-10, F-11)."""
 import asyncio
+from datetime import datetime, timezone
 
 from api.routes.websocket.handler import WS_CLOSE_REPLACED, websocket_handler
 from api.routes.websocket.state import manager
-from core.database import engine
-from core.security import create_ws_ticket
+from api.deps import get_current_user_id
+from core.database import SessionLocal, engine
+from core.security import create_session_token, create_ws_ticket, decode_session_token
+from fastapi import HTTPException
+from models.revoked_session import RevokedSession
 
 from .conftest import FakeWebSocket, make_game, wait_until
+
+
+async def test_revoked_access_token_is_rejected():
+    tid = 424242
+    token = create_session_token(tid)
+    payload = decode_session_token(token)
+    assert payload is not None
+
+    with SessionLocal() as db:
+        db.add(RevokedSession(
+            jti=payload["jti"],
+            telegram_id=tid,
+            expires_at=datetime.fromtimestamp(
+                payload["exp"], tz=timezone.utc
+            ),
+        ))
+        db.commit()
+
+        try:
+            await get_current_user_id(
+                authorization=f"Bearer {token}",
+                db=db,
+            )
+            raise AssertionError("Bekor qilingan token qabul qilindi")
+        except HTTPException as exc:
+            assert exc.status_code == 401
+            assert exc.detail == "Sessiya bekor qilingan"
 
 
 async def _connect(room_id: int, tid: int, name: str):

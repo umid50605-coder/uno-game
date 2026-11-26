@@ -50,7 +50,11 @@ function _parseStartParam() {
   try {
     const startParam = tg?.initDataUnsafe?.start_param;
     if (!startParam || !startParam.startsWith("trny_")) return null;
-    const [, tournamentId, inviteToken] = startParam.split("_");
+    const remainder = startParam.slice("trny_".length);
+    const separator = remainder.indexOf("_");
+    if (separator <= 0) return null;
+    const tournamentId = remainder.slice(0, separator);
+    const inviteToken = remainder.slice(separator + 1);
     if (!tournamentId || !inviteToken) return null;
     return { tournamentId: Number(tournamentId), inviteToken };
   } catch (_) {

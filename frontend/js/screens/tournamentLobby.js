@@ -103,9 +103,13 @@ function _parseInviteInput(raw) {
   if (match) {
     return { tournamentId: Number(match[1]), inviteToken: match[2] };
   }
-  const parts = raw.split("_");
-  if (parts.length === 2) {
-    return { tournamentId: Number(parts[0]), inviteToken: parts[1] };
+  const separator = raw.indexOf("_");
+  if (separator > 0) {
+    const tournamentId = raw.slice(0, separator);
+    const inviteToken = raw.slice(separator + 1);
+    if (tournamentId && inviteToken) {
+      return { tournamentId: Number(tournamentId), inviteToken };
+    }
   }
   throw new Error("Taklif havolasi formati noto'g'ri");
 }

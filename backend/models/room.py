@@ -52,6 +52,7 @@ class Room(Base):
     is_public: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
     join_code: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    join_code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
     # YANGI: normal xonalarni tournament xonalaridan ajratish uchun.
     # Default NORMAL — mavjud qatorlar migratsiyadan keyin ham to'g'ri holatda qoladi.

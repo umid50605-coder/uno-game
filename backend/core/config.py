@@ -18,6 +18,7 @@ class Settings:
     WEBHOOK_SECRET: str
 
     JWT_SECRET: str
+    JOIN_CODE_SECRET: str | None
     JWT_ALGORITHM: str
     JWT_EXPIRE_MINUTES: int
 
@@ -30,6 +31,12 @@ class Settings:
         self.BOT_USERNAME = self._require_env("BOT_USERNAME").lstrip("@")
         self.WEBAPP_URL = self._require_env("WEBAPP_URL").rstrip("/")
         self.JWT_SECRET = self._require_env("JWT_SECRET")
+        join_code_secret = os.getenv("JOIN_CODE_SECRET")
+        if join_code_secret is not None:
+            join_code_secret = join_code_secret.strip()
+            if not join_code_secret:
+                join_code_secret = None
+        self.JOIN_CODE_SECRET = join_code_secret
         self.WEBHOOK_SECRET = self._require_env("WEBHOOK_SECRET")
 
         self.JWT_ALGORITHM = os.getenv(
@@ -46,7 +53,7 @@ class Settings:
 
         try:
             self.JWT_EXPIRE_MINUTES = int(
-                os.getenv("JWT_EXPIRE_MINUTES", "1440")
+                os.getenv("JWT_EXPIRE_MINUTES", "30")
             )
         except ValueError:
             raise RuntimeError(
@@ -85,6 +92,11 @@ class Settings:
         if len(self.JWT_SECRET) < 32:
             raise RuntimeError(
                 "JWT_SECRET kamida 32 belgidan iborat bo'lishi kerak."
+            )
+
+        if self.JOIN_CODE_SECRET is not None and len(self.JOIN_CODE_SECRET) < 32:
+            raise RuntimeError(
+                "JOIN_CODE_SECRET kamida 32 belgidan iborat bo'lishi kerak."
             )
 
     @staticmethod

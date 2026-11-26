@@ -2,11 +2,9 @@
 admin_panel/routers/rooms.py — Xonalar: faol (waiting/playing) xonalarni
 ko'rish, kerak bo'lsa qo'lda o'chirish.
 
-Eslatma: Room.join_code bazada ochiq matn sifatida emas, xesh
-(masalan SHA-256) ko'rinishida saqlanadi (room_security.py hardening
-bosqichida shunday qilingan) — shuning uchun admin panel ham join
-kodning o'zini ko'rsata olmaydi va ko'rsatmaydi ham (baribir
-qaytarib bo'lmaydi). Faqat xona ochiq/yopiqligi (is_public) ko'rsatiladi.
+Eslatma: yangi private xonalarda join kodi faqat HMAC hash sifatida
+saqlanadi. Eski yozuvlarda temporary plaintext compatibility maydoni
+mavjud bo'lishi mumkin; admin panel uni ko'rsatmaydi.
 """
 
 from __future__ import annotations

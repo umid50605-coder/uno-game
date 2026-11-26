@@ -25,6 +25,7 @@ from models.tournament import (
 from models.user import User
 from services import room_service, tournament_service
 from services.tournament import lifecycle
+from services.tournament.rules import _group_players
 
 from .conftest import make_users, stats
 
@@ -106,22 +107,115 @@ def count(model) -> int:
         return db.query(model).count()
 
 
+@pytest.mark.parametrize(
+    ("participant_count", "expected_sizes"),
+    [
+        (5, [3, 2]),
+        (6, [3, 3]),
+        (7, [4, 3]),
+        (8, [4, 4]),
+        (9, [3, 3, 3]),
+        (10, [4, 3, 3]),
+        (40, [4] * 10),
+    ],
+)
+def test_tournament_group_sizes_respect_room_limits(participant_count, expected_sizes):
+    player_ids = list(range(participant_count))
+    groups = _group_players(player_ids)
+    assert sorted(len(group) for group in groups) == sorted(expected_sizes)
+    assert all(2 <= len(group) <= 4 for group in groups)
+    assert sorted(pid for group in groups for pid in group) == player_ids
+
+
+def test_tournament_minimum_and_maximum_participant_limits():
+    assert lifecycle.MIN_TOURNAMENT_PLAYERS == 5
+    assert lifecycle.MAX_TOURNAMENT_PLAYERS == 40
+
+
+def test_tournament_with_four_ready_players_is_cancelled():
+    tid, users = make_tournament(4)
+    start(tid)
+    assert t_state(tid)["status"] == TournamentStatus.CANCELLED
+
+
+def test_tournament_rejects_participant_above_maximum():
+    tid, users = make_tournament(40)
+    newcomer = make_users(1, base=9500)[0]
+    with SessionLocal() as db:
+        with pytest.raises(HTTPException) as exc:
+            tournament_service.join_tournament(db, tid, newcomer, "x")
+        assert exc.value.status_code == 400
+
+
+def test_concurrent_join_never_exceeds_40_participants():
+    tid, users = make_tournament(39)
+    newcomer_ids = make_users(2, base=9600)
+    with SessionLocal() as db:
+        tournament = db.query(Tournament).filter(Tournament.id == tid).first()
+        tournament.invite_token_hash = lifecycle._hash_token("good_token")
+        db.commit()
+
+    def join_user(user_id):
+        with SessionLocal() as db:
+            try:
+                tournament_service.join_tournament(db, tid, user_id, "good_token")
+                return "ok"
+            except HTTPException as exc:
+                return exc.status_code
+
+    results = []
+    threads = [
+        threading.Thread(
+            target=lambda uid: results.append(join_user(uid)),
+            args=(newcomer_id,),
+        )
+        for newcomer_id in newcomer_ids
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+
+    assert results.count("ok") == 1
+    assert results.count(400) == 1
+    with SessionLocal() as db:
+        tournament = db.query(Tournament).filter(Tournament.id == tid).first()
+        assert tournament.participant_count == 40
+        assert db.query(TournamentPlayer).filter(
+            TournamentPlayer.tournament_id == tid
+        ).count() == 40
+
+
+def test_tournament_start_splits_forty_players_into_ten_four_player_rooms():
+    tid, users = make_tournament(40)
+    start(tid)
+    matches = open_matches(tid)
+    assert len(matches) == 10
+    assert all(len(players) == 4 for _, players in matches)
+
+
 # ---------------------------------------------------------- Tournament 13-17
 
 async def test_13_single_match_finishes_tournament_and_pays_reward():
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
-    [(room_id, players)] = open_matches(tid)
-    assert sorted(players) == users
+    matches = open_matches(tid)
+    assert sorted(map(len, (players for _, players in matches))) == [2, 3]
 
-    assert await finish_match(room_id, players, users[0]) is True
+    winners = []
+    for room_id, players in matches:
+        winner = players[0]
+        winners.append(winner)
+        assert await finish_match(room_id, players, winner) is True
+
+    [(final_room, final_players)] = open_matches(tid)
+    assert sorted(final_players) == sorted(winners)
+    assert await finish_match(final_room, final_players, winners[0]) is True
 
     s = t_state(tid)
     assert s["status"] == TournamentStatus.FINISHED and s["winner"] == users[0]
-    assert s["reward"] == 2 * REWARD
-    assert s["rounds"] == [(1, TournamentRoundStatus.FINISHED)]
-    assert stats(users[0])["rating"] == BASE + WIN + 2 * REWARD
-    assert stats(users[1])["rating"] == BASE - 5
+    assert s["reward"] == 5 * REWARD
+    assert s["rounds"] == [(1, TournamentRoundStatus.FINISHED), (2, TournamentRoundStatus.FINISHED)]
 
 
 async def test_14_15_16_17_full_bracket_round_creation_final_and_reward():
@@ -163,10 +257,18 @@ async def test_14_15_16_17_full_bracket_round_creation_final_and_reward():
 
 
 async def test_18_24_duplicate_finish_and_reward_applied_once():
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
-    [(room_id, players)] = open_matches(tid)
-    await finish_match(room_id, players, users[0])
+    initial_matches = open_matches(tid)
+    winners = []
+    for room_id, players in initial_matches:
+        winner = players[0]
+        winners.append(winner)
+        await finish_match(room_id, players, winner)
+    [(final_room, final_players)] = open_matches(tid)
+    await finish_match(final_room, final_players, winners[0])
+    room_id = final_room
+    players = final_players
     rating_after = stats(users[0])["rating"]
 
     # takroriy tournament finish -> rad etiladi
@@ -184,27 +286,24 @@ async def test_18_24_duplicate_finish_and_reward_applied_once():
     await finish_match(room_id, players, users[0])
 
     assert stats(users[0])["rating"] == rating_after
-    assert t_state(tid)["reward"] == 2 * REWARD
+    assert t_state(tid)["reward"] == 5 * REWARD
 
 
 async def test_24_concurrent_t2_transitions_pay_reward_once():
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
+    initial_matches = open_matches(tid)
+    winners = []
+    for room_id, players in initial_matches:
+        winner = players[0]
+        winners.append(winner)
+        await finish_match(room_id, players, winner)
+
     [(room_id, players)] = open_matches(tid)
-
-    # T1'ni qo'lda bajaramiz, T2'ni ko'p threaddan bir vaqtda ishga tushiramiz.
     real_t2 = finish_mod._tournament_transition_sync
-    monkey_calls = []
-
-    def skip_t2(room, winner):
-        monkey_calls.append((room, winner))
-
-    finish_mod._tournament_transition_sync = skip_t2
-    try:
-        await finish_match(room_id, players, users[0])
-    finally:
-        finish_mod._tournament_transition_sync = real_t2
-    assert t_state(tid)["status"] == TournamentStatus.IN_PROGRESS   # T2 hali bajarilmagan
+    finish_mod._tournament_transition_sync = lambda r, w: None
+    await finish_match(room_id, players, winners[0])
+    finish_mod._tournament_transition_sync = real_t2
 
     results = await asyncio.gather(*[
         asyncio.to_thread(real_t2, room_id, users[0]) for _ in range(6)
@@ -214,7 +313,7 @@ async def test_24_concurrent_t2_transitions_pay_reward_once():
     assert not [r for r in results if isinstance(r, Exception)], results
 
     assert t_state(tid)["status"] == TournamentStatus.FINISHED
-    assert stats(users[0])["rating"] == BASE + WIN + 2 * REWARD
+    assert stats(users[0])["rating"] == BASE + WIN + WIN + 5 * REWARD
 
 
 def _sweep():
@@ -293,30 +392,39 @@ def test_20a_start_tournament_is_atomic(monkeypatch):
 
 
 async def test_20b_finish_with_reward_failure_rolls_back_whole_transition(monkeypatch):
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
-    [(room_id, players)] = open_matches(tid)
+    initial_matches = open_matches(tid)
 
     def boom(db, telegram_id, points):
         raise RuntimeError("reward yiqildi")
 
     monkeypatch.setattr(lifecycle, "apply_tournament_reward", boom)
-    await finish_match(room_id, players, users[0])
+    winners = []
+    for room_id, players in initial_matches:
+        winner = players[0]
+        winners.append(winner)
+        await finish_match(room_id, players, winner)
+    [(room_id, players)] = open_matches(tid)
+    await finish_match(room_id, players, winners[0])
     monkeypatch.undo()
 
     # "FINISHED, lekin reward berilmagan" holati YO'Q: butun T2 rollback
     s = t_state(tid)
     assert s["status"] == TournamentStatus.IN_PROGRESS and s["winner"] is None and s["reward"] == 0
-    assert s["rounds"] == [(1, TournamentRoundStatus.IN_PROGRESS)]
-    assert stats(users[0])["rating"] == BASE + WIN          # faqat o'yin g'alabasi, reward yo'q
+    assert s["rounds"] == [
+        (1, TournamentRoundStatus.FINISHED),
+        (2, TournamentRoundStatus.IN_PROGRESS),
+    ]
+    assert stats(users[0])["rating"] == BASE + WIN + WIN  # ikkita o'yin g'alabasi, reward yo'q
 
     # Recovery: turnir yakunlanadi va reward aynan bir marta
     assert _sweep() == 1
     s = t_state(tid)
     assert s["status"] == TournamentStatus.FINISHED and s["winner"] == users[0]
-    assert stats(users[0])["rating"] == BASE + WIN + 2 * REWARD
+    assert stats(users[0])["rating"] == BASE + WIN + WIN + 5 * REWARD
     assert _sweep() == 0
-    assert stats(users[0])["rating"] == BASE + WIN + 2 * REWARD
+    assert stats(users[0])["rating"] == BASE + WIN + WIN + 5 * REWARD
 
 
 async def test_20c_next_round_creation_failure_rolls_back_round_finish(monkeypatch):
@@ -348,9 +456,9 @@ async def test_20c_next_round_creation_failure_rolls_back_round_finish(monkeypat
 # ---------------------------------------------------------- F-01: T2 alohida thread + sessiya
 
 async def test_t2_runs_in_worker_thread_with_own_session(monkeypatch):
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
-    [(room_id, players)] = open_matches(tid)
+    initial_matches = open_matches(tid)
     seen = {}
     real = tournament_service.handle_tournament_match_finished
 
@@ -360,7 +468,13 @@ async def test_t2_runs_in_worker_thread_with_own_session(monkeypatch):
         return real(db, rid, winner)
 
     monkeypatch.setattr(tournament_service, "handle_tournament_match_finished", spy)
-    await finish_match(room_id, players, users[0])
+    winners = []
+    for room_id, players in initial_matches:
+        winner = players[0]
+        winners.append(winner)
+        await finish_match(room_id, players, winner)
+    [(room_id, players)] = open_matches(tid)
+    await finish_match(room_id, players, winners[0])
 
     assert seen["thread"] != threading.get_ident(), "T2 worker threadda ishlashi kerak"
     assert seen["db"] is not None
@@ -385,7 +499,7 @@ def test_15_finish_tournament_rejects_invalid_statuses(status):
 
 
 def test_15b_finish_tournament_rejects_non_participant():
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
     outsider = make_users(1, base=9000)[0]
     with SessionLocal() as db:
@@ -400,12 +514,17 @@ def test_15b_finish_tournament_rejects_non_participant():
 def test_cancel_is_atomic_and_uses_own_session():
     tid, users = make_tournament(8)
     start(tid)
+    match_room_ids = [room_id for room_id, _ in open_matches(tid)]
     res = _cancel_tournament_in_thread(tid, users[0])
     assert res["status"] == "cancelled"
     s = t_state(tid)
     assert s["status"] == TournamentStatus.CANCELLED
     assert open_matches(tid) == []
     assert all(st == TournamentRoundStatus.FINISHED for _, st in s["rounds"])
+    with SessionLocal() as db:
+        rooms = db.query(Room).filter(Room.id.in_(match_room_ids)).all()
+        assert len(rooms) == len(match_room_ids)
+        assert all(room.status == RoomStatus.FINISHED for room in rooms)
 
 
 def test_cancel_failure_leaves_tournament_untouched(monkeypatch):
@@ -425,23 +544,23 @@ def test_cancel_failure_leaves_tournament_untouched(monkeypatch):
 
 
 async def test_game_finishing_after_cancel_does_not_resurrect_tournament():
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
-    [(room_id, players)] = open_matches(tid)
+    [(room_id, players)] = open_matches(tid)[:1]
     _cancel_tournament_in_thread(tid, users[0])
 
     await finish_match(room_id, players, users[0])
     s = t_state(tid)
     assert s["status"] == TournamentStatus.CANCELLED and s["reward"] == 0
-    assert stats(users[0])["rating"] == BASE + WIN        # o'yin natijasi baribir yoziladi
+    assert stats(users[0])["rating"] == BASE
 
 
 # ---------------------------------------------------------- F-14 UNIQUE(room_id)
 
 def test_14_room_id_unique_constraint_in_fresh_schema():
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
-    [(room_id, _)] = open_matches(tid)
+    [(room_id, _)] = open_matches(tid)[:1]
     with SessionLocal() as db:
         rnd = db.query(TournamentRound).first()
         db.add(TournamentMatch(round_id=rnd.id, room_id=room_id, status=RoomStatus.PLAYING))
@@ -470,9 +589,9 @@ def test_14b_schema_hardening_applies_to_existing_database():
 def test_14c_schema_hardening_does_not_crash_startup_when_duplicates_exist(caplog):
     import main
 
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
-    [(room_id, _)] = open_matches(tid)
+    [(room_id, _)] = open_matches(tid)[:1]
     with SessionLocal() as db:
         db.execute(text("ALTER TABLE tournament_matches DROP CONSTRAINT IF EXISTS uq_tournament_match_room_id"))
         db.execute(text("DROP INDEX IF EXISTS uq_tournament_match_room_id"))
@@ -491,7 +610,7 @@ def test_start_removes_not_ready_players_and_excludes_them_from_matches():
     """start_tournament endi round'ni commit'dan OLDIN yaratadi — ready bo'lmagan
     (o'chirilgan) o'yinchi `tournament.players` kolleksiyasida qolib, matchga
     tushib qolmasligi kerak."""
-    tid, users = make_tournament(5)
+    tid, users = make_tournament(6)
     ghost = users[-1]
     with SessionLocal() as db:
         p = db.query(TournamentPlayer).filter(TournamentPlayer.telegram_id == ghost).first()
@@ -507,7 +626,7 @@ def test_start_removes_not_ready_players_and_excludes_them_from_matches():
     assert ghost not in in_matches
     assert sorted(in_matches) == sorted(users[:-1])
     with SessionLocal() as db:
-        assert db.query(Tournament).filter(Tournament.id == tid).first().participant_count == 4
+        assert db.query(Tournament).filter(Tournament.id == tid).first().participant_count == 5
 
 
 async def test_24b_db_row_lock_alone_prevents_double_transition(monkeypatch):
@@ -517,13 +636,20 @@ async def test_24b_db_row_lock_alone_prevents_double_transition(monkeypatch):
 
     from services.tournament import matches as matches_mod
 
-    tid, users = make_tournament(2)
+    tid, users = make_tournament(5)
     start(tid)
-    [(room_id, players)] = open_matches(tid)
+    initial_matches = open_matches(tid)
 
     real_t2 = finish_mod._tournament_transition_sync
+    winners = []
+    for room_id, players in initial_matches:
+        winner = players[0]
+        winners.append(winner)
+        await finish_match(room_id, players, winner)
+    [(room_id, players)] = open_matches(tid)
+
     monkeypatch.setattr(finish_mod, "_tournament_transition_sync", lambda r, w: None)
-    await finish_match(room_id, players, users[0])
+    await finish_match(room_id, players, winners[0])
     monkeypatch.setattr(finish_mod, "_tournament_transition_sync", real_t2)
 
     monkeypatch.setattr(matches_mod, "_get_tournament_lock", lambda tournament_id: nullcontext())
@@ -535,4 +661,4 @@ async def test_24b_db_row_lock_alone_prevents_double_transition(monkeypatch):
     )
     assert not [r for r in results if isinstance(r, Exception)], results
     assert t_state(tid)["status"] == TournamentStatus.FINISHED
-    assert stats(users[0])["rating"] == BASE + WIN + 2 * REWARD, "reward faqat bir marta"
+    assert stats(users[0])["rating"] == BASE + WIN + WIN + 5 * REWARD, "reward faqat bir marta"

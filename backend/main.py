@@ -27,6 +27,7 @@ from models import disconnect_log as disconnect_log_model  # noqa: F401
 from models import room as room_model  # noqa: F401
 from models import user as user_model  # noqa: F401
 from models import tournament as tournament_model  # noqa: F401
+from models import revoked_session as revoked_session_model  # noqa: F401
 from models.tournament import Tournament, TournamentStatus
 
 from services.room_service import cleanup_stale_rooms
@@ -84,7 +85,25 @@ def _ensure_schema_hardening() -> None:
         )
 
 
+def _ensure_room_join_code_hash_column() -> None:
+    """Additive, backward-compatible private-room join-code migration."""
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    "ALTER TABLE rooms ADD COLUMN IF NOT EXISTS "
+                    "join_code_hash VARCHAR(64)"
+                )
+            )
+    except Exception as exc:
+        logger.exception("rooms.join_code_hash ustuni qo'shilmadi")
+        raise RuntimeError(
+            "Private room join-code schema migration muvaffaqiyatli bajarilmadi"
+        ) from exc
+
+
 _ensure_schema_hardening()
+_ensure_room_join_code_hash_column()
 
 # Single-worker farazi (audit W-14): GameManager, ConnectionManager va
 # tournament RLock process-local. Bir nechta worker bo'lsa o'yin holati

@@ -25,7 +25,7 @@ async def start(message: Message, command: CommandObject):
         prefix, _, remainder = payload.partition("_")
         if prefix == "trny" and remainder:
             tournament_id_str, separator, invite_token = remainder.partition("_")
-            if separator and tournament_id_str.isdigit() and invite_token.strip():
+            if separator and tournament_id_str.isdigit() and invite_token:
                 tournament_id = int(tournament_id_str)
                 if tournament_id > 0:
                     await message.answer(
