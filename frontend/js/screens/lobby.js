@@ -15,6 +15,13 @@ const el = {
 };
 
 let refreshInterval = null;
+let randomRoomPollInterval = null;
+let randomRoomWaitTimeout = null;
+let randomRoomSearchId = 0;
+let randomRoomSearchActive = false;
+
+const RANDOM_ROOM_POLL_MS = 3000;
+const RANDOM_ROOM_WAIT_MS = 6000;
 
 export function initLobby() {
   el.list = document.getElementById("room-list");
@@ -30,12 +37,14 @@ export function initLobby() {
   el.error.style.cssText = "color: #e74c3c; padding: 8px; margin: 8px; text-align: center; background: rgba(231,76,60,0.1); border-radius: 8px;";
   el.leaderboard.parentNode.insertBefore(el.error, el.leaderboard);
 
+  cancelRandomRoomSearch();
   el.createBtn.onclick = () => showScreen("room-choice");
 
   // YANGI: Tournament tugmasi bosilganda — turnir yaratish/qo'shilish ekrani.
   el.tournamentBtn.onclick = () => showScreen("tournament-lobby");
 
   el.searchBtn.onclick = async () => {
+    cancelRandomRoomSearch();
     const code = el.searchInput.value.trim();
     if (!code) return;
     try {
@@ -50,12 +59,102 @@ export function initLobby() {
   };
 
   el.randomBtn.onclick = async () => {
+    if (randomRoomSearchActive) return;
+
+    const searchId = ++randomRoomSearchId;
+    randomRoomSearchActive = true;
+    hideError();
+
     try {
-      const room = await api.randomRoom();
-      await api.joinRoom(room.id);
-      await enterRoom(room.id);
+      let room;
+      try {
+        room = await api.randomRoom();
+      } catch (err) {
+        if (err.status !== 404) throw err;
+
+        if (searchId !== randomRoomSearchId) return;
+        showError("Hozircha ochiq xona yo'q. 6 soniya xona qidirilmoqda...");
+
+        let pollInFlight = false;
+        let deadlineReached = false;
+        let fallbackStarted = false;
+
+        const createRoomAndEnter = async () => {
+          if (searchId !== randomRoomSearchId || fallbackStarted) return;
+          fallbackStarted = true;
+          clearRandomRoomTimers();
+
+          try {
+            const createdRoom = await api.createRoom(true);
+            if (searchId !== randomRoomSearchId) return;
+            randomRoomSearchActive = false;
+            hideError();
+            await enterRoom(createdRoom.id);
+          } catch (createError) {
+            if (searchId !== randomRoomSearchId) return;
+            randomRoomSearchActive = false;
+            showError(createError.message);
+          }
+        };
+
+        randomRoomWaitTimeout = setTimeout(() => {
+          deadlineReached = true;
+          if (randomRoomPollInterval) {
+            clearInterval(randomRoomPollInterval);
+            randomRoomPollInterval = null;
+          }
+          if (!pollInFlight) createRoomAndEnter();
+        }, RANDOM_ROOM_WAIT_MS);
+
+        randomRoomPollInterval = setInterval(async () => {
+          if (searchId !== randomRoomSearchId || deadlineReached || pollInFlight) return;
+          pollInFlight = true;
+          try {
+            let availableRoom;
+            try {
+              availableRoom = await api.randomRoom();
+            } catch (pollError) {
+              if (searchId !== randomRoomSearchId) return;
+              if (pollError.status !== 404) {
+                randomRoomSearchActive = false;
+                clearRandomRoomTimers();
+                showError(pollError.message);
+              } else if (deadlineReached) {
+                await createRoomAndEnter();
+              }
+              return;
+            }
+
+            if (searchId !== randomRoomSearchId) return;
+            try {
+              await joinRandomRoom(availableRoom, searchId);
+            } catch (joinError) {
+              if (searchId !== randomRoomSearchId) return;
+              if (deadlineReached) {
+                await createRoomAndEnter();
+              } else if (joinError.status === 400 || joinError.status === 404) {
+                showError("Hozircha ochiq xona yo'q. 6 soniya xona qidirilmoqda...");
+              } else {
+                randomRoomSearchActive = false;
+                clearRandomRoomTimers();
+                showError(joinError.message);
+              }
+            }
+          } finally {
+            pollInFlight = false;
+          }
+        }, RANDOM_ROOM_POLL_MS);
+
+        return;
+      }
+
+      await joinRandomRoom(room, searchId);
     } catch (err) {
-      showError(err.message);
+      if (searchId === randomRoomSearchId) {
+        randomRoomSearchActive = false;
+        clearRandomRoomTimers();
+        showError(err.message);
+      }
     }
   };
 
@@ -71,6 +170,35 @@ export function stopLobby() {
     clearInterval(refreshInterval);
     refreshInterval = null;
   }
+  cancelRandomRoomSearch();
+}
+
+function clearRandomRoomTimers() {
+  if (randomRoomPollInterval) {
+    clearInterval(randomRoomPollInterval);
+    randomRoomPollInterval = null;
+  }
+  if (randomRoomWaitTimeout) {
+    clearTimeout(randomRoomWaitTimeout);
+    randomRoomWaitTimeout = null;
+  }
+}
+
+function cancelRandomRoomSearch() {
+  randomRoomSearchId += 1;
+  randomRoomSearchActive = false;
+  clearRandomRoomTimers();
+  hideError();
+}
+
+async function joinRandomRoom(room, searchId) {
+  if (searchId !== randomRoomSearchId) return;
+  await api.joinRoom(room.id);
+  if (searchId !== randomRoomSearchId) return;
+  clearRandomRoomTimers();
+  randomRoomSearchActive = false;
+  hideError();
+  await enterRoom(room.id);
 }
 
 function showError(msg) {
@@ -174,8 +302,8 @@ async function refreshRooms() {
       const publicLabel = room.is_public ? "🌐" : "🔒";
       item.textContent = `${publicLabel} Xona #${room.id} (${room.players.length}/${room.max_players}) — ${room.status}`;
       item.onclick = async () => {
+        cancelRandomRoomSearch();
         try {
-          hideError();
           let joinCode = null;
           if (!room.is_public) {
             joinCode = prompt("Xona kodini kiriting:");
