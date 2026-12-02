@@ -1,4 +1,4 @@
-import { showScreen } from "../main.js";
+import { showScreen } from "../main.js?v=15";
 
 export function initRoomChoice() {
   document.getElementById("choice-public-btn").onclick = async () => {

@@ -1,7 +1,7 @@
 // screens/tournamentLobby.js — Tournament yaratish / ro'yxatdan o'tish / ready
 import { api } from "../api.js";
 import { getState, setState } from "../state.js";
-import { showScreen } from "../main.js";
+import { showScreen } from "../main.js?v=15";
 import { tg } from "../config.js";
 
 const el = {

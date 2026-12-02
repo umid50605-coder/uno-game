@@ -1,7 +1,7 @@
 // screens/lobby.js — yangilangan (Tournament tugmasi qo'shildi)
 import { api } from "../api.js";
 import { setState } from "../state.js";
-import { showScreen } from "../main.js";
+import { showScreen } from "../main.js?v=15";
 
 const el = {
   list: null,
@@ -15,8 +15,7 @@ const el = {
 };
 
 let refreshInterval = null;
-let randomRoomPollInterval = null;
-let randomRoomWaitTimeout = null;
+let randomRoomTimer = null;
 let randomRoomSearchId = 0;
 let randomRoomSearchActive = false;
 
@@ -42,9 +41,8 @@ export function initLobby() {
   existingErrors.forEach((error, index) => {
     if (index > 0) error.remove();
   });
-  hideError();
-
   cancelRandomRoomSearch();
+
   el.createBtn.onclick = () => showScreen("room-choice");
 
   // YANGI: Tournament tugmasi bosilganda — turnir yaratish/qo'shilish ekrani.
@@ -78,89 +76,23 @@ export function initLobby() {
         room = await api.randomRoom();
       } catch (err) {
         if (err.status !== 404) throw err;
-
-        if (searchId !== randomRoomSearchId) return;
-        showError("Hozircha ochiq xona yo'q. 6 soniya xona qidirilmoqda...");
-
-        let pollInFlight = false;
-        let deadlineReached = false;
-        let fallbackStarted = false;
-
-        const createRoomAndEnter = async () => {
-          if (searchId !== randomRoomSearchId || fallbackStarted) return;
-          fallbackStarted = true;
-          clearRandomRoomTimers();
-
-          try {
-            const createdRoom = await api.createRoom(true);
-            if (searchId !== randomRoomSearchId) return;
-            randomRoomSearchActive = false;
-            hideError();
-            await enterRoom(createdRoom.id);
-          } catch (createError) {
-            if (searchId !== randomRoomSearchId) return;
-            randomRoomSearchActive = false;
-            showError(createError.message);
-          }
-        };
-
-        randomRoomWaitTimeout = setTimeout(() => {
-          deadlineReached = true;
-          if (randomRoomPollInterval) {
-            clearInterval(randomRoomPollInterval);
-            randomRoomPollInterval = null;
-          }
-          if (!pollInFlight) createRoomAndEnter();
-        }, RANDOM_ROOM_WAIT_MS);
-
-        randomRoomPollInterval = setInterval(async () => {
-          if (searchId !== randomRoomSearchId || deadlineReached || pollInFlight) return;
-          pollInFlight = true;
-          try {
-            let availableRoom;
-            try {
-              availableRoom = await api.randomRoom();
-            } catch (pollError) {
-              if (searchId !== randomRoomSearchId) return;
-              if (pollError.status !== 404) {
-                randomRoomSearchActive = false;
-                clearRandomRoomTimers();
-                showError(pollError.message);
-              } else if (deadlineReached) {
-                await createRoomAndEnter();
-              }
-              return;
-            }
-
-            if (searchId !== randomRoomSearchId) return;
-            try {
-              await joinRandomRoom(availableRoom, searchId);
-            } catch (joinError) {
-              if (searchId !== randomRoomSearchId) return;
-              if (deadlineReached) {
-                await createRoomAndEnter();
-              } else if (joinError.status === 400 || joinError.status === 404) {
-                showError("Hozircha ochiq xona yo'q. 6 soniya xona qidirilmoqda...");
-              } else {
-                randomRoomSearchActive = false;
-                clearRandomRoomTimers();
-                showError(joinError.message);
-              }
-            }
-          } finally {
-            pollInFlight = false;
-          }
-        }, RANDOM_ROOM_POLL_MS);
-
+        if (searchId === randomRoomSearchId) beginRandomRoomWait(searchId);
         return;
       }
 
-      await joinRandomRoom(room, searchId);
+      try {
+        await joinRandomRoom(room, searchId);
+      } catch (err) {
+        if (searchId !== randomRoomSearchId) return;
+        if (err.status === 400 || err.status === 404) {
+          beginRandomRoomWait(searchId);
+          return;
+        }
+        throw err;
+      }
     } catch (err) {
       if (searchId === randomRoomSearchId) {
-        randomRoomSearchActive = false;
-        clearRandomRoomTimers();
-        showError(err.message);
+        finishRandomRoomSearch(err.message);
       }
     }
   };
@@ -181,13 +113,9 @@ export function stopLobby() {
 }
 
 function clearRandomRoomTimers() {
-  if (randomRoomPollInterval) {
-    clearInterval(randomRoomPollInterval);
-    randomRoomPollInterval = null;
-  }
-  if (randomRoomWaitTimeout) {
-    clearTimeout(randomRoomWaitTimeout);
-    randomRoomWaitTimeout = null;
+  if (randomRoomTimer) {
+    clearTimeout(randomRoomTimer);
+    randomRoomTimer = null;
   }
 }
 
@@ -198,13 +126,79 @@ function cancelRandomRoomSearch() {
   hideError();
 }
 
+function finishRandomRoomSearch(errorMessage = null) {
+  randomRoomSearchActive = false;
+  clearRandomRoomTimers();
+  if (errorMessage) showError(errorMessage);
+  else hideError();
+}
+
+function beginRandomRoomWait(searchId) {
+  showError("Hozircha ochiq xona yo'q. Xona qidirilmoqda...");
+  scheduleRandomRoomPoll(searchId, Date.now() + RANDOM_ROOM_WAIT_MS);
+}
+
+function scheduleRandomRoomPoll(searchId, deadline) {
+  const delay = Math.min(RANDOM_ROOM_POLL_MS, Math.max(0, deadline - Date.now()));
+  randomRoomTimer = setTimeout(() => pollRandomRoom(searchId, deadline), delay);
+}
+
+async function pollRandomRoom(searchId, deadline) {
+  randomRoomTimer = null;
+  if (searchId !== randomRoomSearchId || !randomRoomSearchActive) return;
+
+  let room;
+  try {
+    room = await api.randomRoom();
+  } catch (err) {
+    if (searchId !== randomRoomSearchId) return;
+    if (err.status !== 404) {
+      finishRandomRoomSearch(err.message);
+      return;
+    }
+    if (Date.now() >= deadline) {
+      await createRandomRoom(searchId);
+      return;
+    }
+    scheduleRandomRoomPoll(searchId, deadline);
+    return;
+  }
+
+  if (searchId !== randomRoomSearchId) return;
+  try {
+    await joinRandomRoom(room, searchId);
+  } catch (err) {
+    if (searchId !== randomRoomSearchId) return;
+    if (err.status !== 400 && err.status !== 404) {
+      finishRandomRoomSearch(err.message);
+      return;
+    }
+    if (Date.now() >= deadline) {
+      await createRandomRoom(searchId);
+      return;
+    }
+    scheduleRandomRoomPoll(searchId, deadline);
+  }
+}
+
+async function createRandomRoom(searchId) {
+  if (searchId !== randomRoomSearchId || !randomRoomSearchActive) return;
+  clearRandomRoomTimers();
+  try {
+    const room = await api.createRoom(true);
+    if (searchId !== randomRoomSearchId) return;
+    finishRandomRoomSearch();
+    await enterRoom(room.id);
+  } catch (err) {
+    if (searchId === randomRoomSearchId) finishRandomRoomSearch(err.message);
+  }
+}
+
 async function joinRandomRoom(room, searchId) {
   if (searchId !== randomRoomSearchId) return;
   await api.joinRoom(room.id);
   if (searchId !== randomRoomSearchId) return;
-  clearRandomRoomTimers();
-  randomRoomSearchActive = false;
-  hideError();
+  finishRandomRoomSearch();
   await enterRoom(room.id);
 }
 
