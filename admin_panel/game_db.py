@@ -60,28 +60,7 @@ def get_game_db() -> Generator["Session", None, None]:
 
 
 def game_now():
-    """`datetime.now()`ni, DB ustunlaridagi qiymatlar bilan bir xil
-    formatda qaytaradi.
-
-    Sabab: backend/core/database.py'dagi modellar sana-vaqtni
-    `datetime.now(timezone.utc)` (tzinfo BOR) sifatida yozadi, lekin
-    SQLite + SQLAlchemy'ning standart DateTime turi buni saqlashda
-    tzinfo'ni saqlab qolmaydi — natijada ORM orqali qayta o'qilganda
-    har doim tzinfo YO'Q (naive) obyekt qaytadi (bu haqiqiy loyihada
-    tekshirib ko'rildi). Agar shu qiymatni to'g'ridan-to'g'ri
-    `datetime.now(timezone.utc)` bilan solishtirsangiz, Python
-    "can't compare offset-naive and offset-aware datetimes" xatosini
-    beradi.
-
-    Shuning uchun admin panelning butun kodida DB'dan kelgan
-    sana-vaqtlar bilan Python darajasida solishtirish kerak bo'lgan
-    HAR BIR joyda `datetime.now(timezone.utc)` o'rniga shu funksiya
-    ishlatiladi — natija ham tzinfo'siz, lekin qiymati UTC bo'yicha
-    hisoblanadi, ya'ni DB'dan kelgan qiymatlar bilan izchil taqqoslanadi.
-    (SQL so'rovlaridagi filtrlarga bunday emas — u yerda SQLAlchemy
-    ikkala tarafni ham bir xil formatga o'zi keltiradi, shuning uchun
-    muammo faqat Python darajasidagi to'g'ridan-to'g'ri taqqoslashda.)
-    """
+    """PostgreSQL bilan moslashgan UTC sana-vaqtni qaytaradi."""
     from datetime import datetime, timezone
 
-    return datetime.now(timezone.utc).replace(tzinfo=None)
+    return datetime.now(timezone.utc)

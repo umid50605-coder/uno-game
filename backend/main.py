@@ -102,8 +102,29 @@ def _ensure_room_join_code_hash_column() -> None:
         ) from exc
 
 
+def _ensure_user_abuse_columns() -> None:
+    """Existing PostgreSQL databases receive columns added by the abuse
+    tracking/statistics models. create_all() does not alter existing tables."""
+    statements = (
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS forfeit_wins INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS times_forfeited INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_until TIMESTAMP WITH TIME ZONE",
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_blacklisted BOOLEAN NOT NULL DEFAULT FALSE",
+    )
+    try:
+        with engine.begin() as conn:
+            for statement in statements:
+                conn.execute(text(statement))
+    except Exception as exc:
+        logger.exception("users abuse-tracking ustunlarini qo'shib bo'lmadi")
+        raise RuntimeError(
+            "User abuse-tracking schema migration muvaffaqiyatli bajarilmadi"
+        ) from exc
+
+
 _ensure_schema_hardening()
 _ensure_room_join_code_hash_column()
+_ensure_user_abuse_columns()
 
 # Single-worker farazi (audit W-14): GameManager, ConnectionManager va
 # tournament RLock process-local. Bir nechta worker bo'lsa o'yin holati

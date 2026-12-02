@@ -85,6 +85,11 @@ def _safe_commit(db: Session) -> None:
         )
 
 
+def _normalize_locked_until(user: User) -> None:
+    if user.locked_until is not None and user.locked_until.tzinfo is None:
+        user.locked_until = user.locked_until.replace(tzinfo=timezone.utc)
+
+
 @router.get("", response_class=HTMLResponse)
 def list_users(
     request: Request,
@@ -159,6 +164,8 @@ def list_users(
 
     has_next = offset + config.PAGE_SIZE < total
     has_prev = page > 1
+    for user in users:
+        _normalize_locked_until(user)
 
     return templates.TemplateResponse(
         request,
@@ -184,6 +191,7 @@ def user_detail(
     db: Session = Depends(get_game_db),
 ):
     user = _get_user_or_404(db, user_id)
+    _normalize_locked_until(user)
     recent_disconnects = db.scalars(
         select(DisconnectLog)
         .where(DisconnectLog.telegram_id == user.telegram_id)
@@ -211,6 +219,7 @@ def unlock_user(
     admin_db: Session = Depends(get_admin_db),
 ):
     user = _get_user_or_404(db, user_id)
+    _normalize_locked_until(user)
     was_locked = user.locked_until is not None and user.locked_until > game_now()
     user.locked_until = None
     _safe_commit(db)
@@ -279,14 +288,11 @@ def _parse_optional_datetime_local(raw: str, field_label: str) -> datetime | Non
         parsed = datetime.fromisoformat(raw)
     except ValueError:
         raise ValueError(f"'{field_label}' sana/vaqt formati noto'g'ri")
-    # Loyihaning konvensiyasiga ko'ra (game_db.game_now() izohiga qarang)
-    # DB'dan kelgan sana-vaqtlar doim tzinfo'siz (naive) UTC hisoblanadi —
-    # shu bilan izchil bo'lishi uchun bu yerda ham tzinfo biriktirilmaydi,
-    # aksincha (kamdan-kam holatda brauzer offset yuborsa) UTC'ga
-    # aylantirilib, so'ng tzinfo olib tashlanadi.
+    # Brauzer offset yuborsa UTC'ga aylantiramiz, aks holda UTC
+    # timezone'ini biriktiramiz.
     if parsed.tzinfo is not None:
-        parsed = parsed.astimezone(timezone.utc).replace(tzinfo=None)
-    return parsed
+        return parsed.astimezone(timezone.utc)
+    return parsed.replace(tzinfo=timezone.utc)
 
 
 @router.post("/{user_id}/edit")
@@ -304,6 +310,7 @@ def edit_user(
     admin_db: Session = Depends(get_admin_db),
 ):
     user = _get_user_or_404(db, user_id)
+    _normalize_locked_until(user)
 
     try:
         new_rating = _parse_non_negative_int(rating, "Reyting")
