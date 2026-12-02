@@ -2,7 +2,7 @@
 import { initTelegram, tg } from "./config.js";
 import { api } from "./api.js";
 import { getState, setState } from "./state.js";
-import { initLobby, stopLobby } from "./screens/lobby.js";
+import { initLobby, stopLobby } from "./screens/lobby.js?v=14";
 import { initRoom, stopRoom } from "./screens/room.js";
 import { initGame, stopGame } from "./screens/game.js";
 import { initRoomChoice, stopRoomChoice } from "./screens/roomChoice.js";

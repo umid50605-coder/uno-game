@@ -32,10 +32,17 @@ export function initLobby() {
   el.searchBtn = document.getElementById("search-btn");
   el.randomBtn = document.getElementById("random-btn");
 
-  el.error = document.createElement("div");
-  el.error.className = "lobby-error hidden";
-  el.error.style.cssText = "color: #e74c3c; padding: 8px; margin: 8px; text-align: center; background: rgba(231,76,60,0.1); border-radius: 8px;";
-  el.leaderboard.parentNode.insertBefore(el.error, el.leaderboard);
+  const existingErrors = document.querySelectorAll("#lobby-screen .lobby-error");
+  el.error = existingErrors[0] || document.createElement("div");
+  if (existingErrors.length === 0) {
+    el.error.className = "lobby-error hidden";
+    el.error.style.cssText = "color: #e74c3c; padding: 8px; margin: 8px; text-align: center; background: rgba(231,76,60,0.1); border-radius: 8px;";
+    el.leaderboard.parentNode.insertBefore(el.error, el.leaderboard);
+  }
+  existingErrors.forEach((error, index) => {
+    if (index > 0) error.remove();
+  });
+  hideError();
 
   cancelRandomRoomSearch();
   el.createBtn.onclick = () => showScreen("room-choice");
@@ -209,7 +216,10 @@ function showError(msg) {
 }
 
 function hideError() {
-  if (el.error) el.error.classList.add("hidden");
+  if (el.error) {
+    el.error.textContent = "";
+    el.error.classList.add("hidden");
+  }
 }
 
 async function refreshLeaderboard() {
