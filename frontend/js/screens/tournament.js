@@ -1,7 +1,7 @@
 // screens/tournament.js — Tournament bracket/live-view (IN_PROGRESS holati)
 import { api } from "../api.js";
 import { getState, setState } from "../state.js";
-import { showScreen } from "../main.js?v=16";
+import { showScreen } from "../main.js?v=17";
 import { WS_BASE } from "../config.js";
 
 const el = {

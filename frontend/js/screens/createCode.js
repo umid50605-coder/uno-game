@@ -1,4 +1,4 @@
-import { showScreen } from "../main.js?v=16";
+import { showScreen } from "../main.js?v=17";
 
 export function initCreateCode() {
   const codeInput = document.getElementById("code-input");

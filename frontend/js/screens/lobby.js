@@ -1,7 +1,7 @@
 // screens/lobby.js — yangilangan (Tournament tugmasi qo'shildi)
 import { api } from "../api.js";
 import { setState } from "../state.js";
-import { showScreen } from "../main.js?v=16";
+import { showScreen } from "../main.js?v=17";
 
 const el = {
   list: null,
@@ -18,11 +18,15 @@ let refreshInterval = null;
 let randomRoomTimer = null;
 let randomRoomSearchId = 0;
 let randomRoomSearchActive = false;
+let lobbyActive = false;
 
 const RANDOM_ROOM_COUNTDOWN_UPDATE_MS = 1000;
 const RANDOM_ROOM_WAIT_MS = 10000;
 
 export function initLobby() {
+  if (lobbyActive) return;
+  lobbyActive = true;
+
   el.list = document.getElementById("room-list");
   el.createBtn = document.getElementById("create-room-btn");
   el.tournamentBtn = document.getElementById("tournament-btn");   // YANGI
@@ -105,6 +109,7 @@ export function initLobby() {
 }
 
 export function stopLobby() {
+  lobbyActive = false;
   if (refreshInterval) {
     clearInterval(refreshInterval);
     refreshInterval = null;

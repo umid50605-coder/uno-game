@@ -1,7 +1,7 @@
 // screens/room.js — xona ichidagi kutish ekrani: ishtirokchilar, ready/wait, back
 import { api } from "../api.js";
 import { getState, setState } from "../state.js";
-import { showScreen } from "../main.js?v=16";
+import { showScreen } from "../main.js?v=17";
 
 const el = {
   code: null,
