@@ -2,13 +2,13 @@
 import { initTelegram, tg } from "./config.js";
 import { api } from "./api.js";
 import { getState, setState } from "./state.js";
-import { initLobby, stopLobby } from "./screens/lobby.js?v=15";
-import { initRoom, stopRoom } from "./screens/room.js?v=15";
-import { initGame, stopGame } from "./screens/game.js?v=15";
-import { initRoomChoice, stopRoomChoice } from "./screens/roomChoice.js?v=15";
-import { initCreateCode, stopCreateCode } from "./screens/createCode.js?v=15";
-import { initTournamentLobby, stopTournamentLobby } from "./screens/tournamentLobby.js?v=15";
-import { initTournament, stopTournament } from "./screens/tournament.js?v=15";
+import { initLobby, stopLobby } from "./screens/lobby.js?v=16";
+import { initRoom, stopRoom } from "./screens/room.js?v=16";
+import { initGame, stopGame } from "./screens/game.js?v=16";
+import { initRoomChoice, stopRoomChoice } from "./screens/roomChoice.js?v=16";
+import { initCreateCode, stopCreateCode } from "./screens/createCode.js?v=16";
+import { initTournamentLobby, stopTournamentLobby } from "./screens/tournamentLobby.js?v=16";
+import { initTournament, stopTournament } from "./screens/tournament.js?v=16";
 
 const SCREENS = [
   "lobby",

@@ -2,7 +2,7 @@
 // (uzilish/qayta ulanish/forfeit holati) + Tournament integratsiyasi.
 import { wsClient } from "../ws-client.js";
 import { getState, setState } from "../state.js";
-import { showScreen } from "../main.js?v=15";
+import { showScreen } from "../main.js?v=16";
 
 const RING_HEX = { red: "#e24b4a", yellow: "#f1c40f", green: "#2ecc71", blue: "#3498db" };
 const WILD_RING = "#f2f2f2";

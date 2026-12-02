@@ -320,7 +320,7 @@ async def webhook(request: Request):
 async def home():
     if not INDEX_FILE.exists():
         raise HTTPException(status_code=404, detail="index.html topilmadi")
-    return FileResponse(INDEX_FILE)
+    return FileResponse(INDEX_FILE, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/healthz")
